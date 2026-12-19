@@ -345,7 +345,7 @@ fn main() {
             // immediately. A load failure here is non-fatal — the frontend's
             // `reload_hosts` re-attempts and surfaces the error (tech-gui.md §3.4).
             let gui_state = GuiState::new(engine_tx, pty);
-            if let Ok(hosts) = omnyssh_core::config::load_all_hosts() {
+            if let Ok(hosts) = commands::hosts::load_desktop_hosts(app.handle()) {
                 gui_state.set_hosts(hosts);
             }
             app.manage(gui_state);

@@ -4,6 +4,7 @@
   // and the update preferences (`check_on_startup`) + a manual update check. Update prefs
   // persist to the shared config via `save_update_config`; the rest are frontend prefs.
   import { onMount } from 'svelte';
+  import { load } from '@tauri-apps/plugin-store';
   import type { UpdateConfigDto } from '$lib/bindings';
   import { Surface, Icon } from '$lib/theme';
   import { theme } from '$lib/stores/theme';
@@ -14,11 +15,15 @@
   import { isMac } from '$lib/platform';
   import { offerUpdate } from '$lib/stores/update';
   import { lastError } from '$lib/stores/notifications';
-  import { checkUpdate, loadUpdateConfig, saveUpdateConfig } from '$lib/ipc/commands';
+  import { checkUpdate, loadUpdateConfig, reloadHosts, saveUpdateConfig } from '$lib/ipc/commands';
   import { installedVersion } from '$lib/ipc/appInfo';
 
   const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
   const formatInterval = (secs: number): string => (secs < 60 ? `${secs}s` : `${secs / 60}m`);
+
+  const sshConfigHostsKey = 'showSshConfigHosts';
+  let showSshConfigHosts = $state<boolean | null>(null);
+  let savingSshConfigHosts = $state(false);
 
   let updateConfig = $state<UpdateConfigDto | null>(null);
   let version = $state<string | null>(null);
@@ -31,6 +36,10 @@
   let check = $state<CheckState>({ kind: 'idle' });
 
   onMount(async () => {
+    void load('settings.json')
+      .then((store) => store.get<boolean>(sshConfigHostsKey))
+      .then((saved) => (showSshConfigHosts = saved !== false))
+      .catch((error) => lastError.set(message(error)));
     // Not awaited, so the update prefs never wait on it; a failed read leaves the row out.
     installedVersion().then((v) => (version = v), () => {});
     try {
@@ -57,6 +66,28 @@
     } catch (e) {
       updateConfig = previous;
       lastError.set(message(e));
+    }
+  }
+
+  async function toggleSshConfigHosts(): Promise<void> {
+    if (showSshConfigHosts === null || savingSshConfigHosts) return;
+    const previous = showSshConfigHosts;
+    savingSshConfigHosts = true;
+    try {
+      const store = await load('settings.json');
+      await store.set(sshConfigHostsKey, !previous);
+      try {
+        await store.save();
+      } catch (error) {
+        await store.set(sshConfigHostsKey, previous);
+        throw error;
+      }
+      showSshConfigHosts = !previous;
+      await reloadHosts();
+    } catch (error) {
+      lastError.set(message(error));
+    } finally {
+      savingSshConfigHosts = false;
     }
   }
 
@@ -163,6 +194,31 @@
             </button>
           {/each}
         </div>
+      </div>
+      <div class="mt-4 flex items-center justify-between gap-4">
+        <div>
+          <p class="text-sm">Show hosts from SSH config</p>
+          <p class="text-xs text-muted">
+            Include hosts from <code>~/.ssh/config</code> in the dashboard.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showSshConfigHosts ?? true}
+          aria-label="Show hosts from SSH config"
+          disabled={showSshConfigHosts === null || savingSshConfigHosts}
+          onclick={toggleSshConfigHosts}
+          class="relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 {showSshConfigHosts ?? true
+            ? 'bg-accent'
+            : 'bg-surface-inset'}"
+        >
+          <span
+            class="absolute top-0.5 h-5 w-5 rounded-full bg-surface shadow-soft transition-[left] {showSshConfigHosts ?? true
+              ? 'left-[1.375rem]'
+              : 'left-0.5'}"
+          ></span>
+        </button>
       </div>
     </Surface>
 

@@ -1,4 +1,5 @@
 use tauri::{AppHandle, State};
+use tauri_plugin_store::StoreExt;
 use tauri_specta::Event;
 
 use omnyssh_core::config::{load_hosts, save_hosts};
@@ -8,6 +9,21 @@ use crate::dto::{check_forwards, HostDto, HostInputDto};
 use crate::error::CommandError;
 use crate::events;
 use crate::state::GuiState;
+
+/// Load the desktop host list while keeping the shared SSH alias lookup available
+/// to the connection engine.
+pub(crate) fn load_desktop_hosts(app: &AppHandle) -> anyhow::Result<Vec<Host>> {
+    let show_imports = app
+        .store("settings.json")?
+        .get("showSshConfigHosts")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true);
+    let mut hosts = omnyssh_core::config::load_all_hosts()?;
+    if !show_imports {
+        hosts.retain(|host| host.source == HostSource::Manual);
+    }
+    Ok(hosts)
+}
 
 /// Return the cached host list (populated at startup / on reload, tech-gui.md §4.2).
 #[tauri::command]
@@ -44,7 +60,8 @@ pub async fn reload_hosts(app: AppHandle, state: State<'_, GuiState>) -> Result<
     }
     // Parsing hosts.toml + ~/.ssh/config is blocking I/O — keep it off the async
     // worker so in-flight commands and the event bridge don't stall.
-    let hosts = tauri::async_runtime::spawn_blocking(omnyssh_core::config::load_all_hosts)
+    let app_for_load = app.clone();
+    let hosts = tauri::async_runtime::spawn_blocking(move || load_desktop_hosts(&app_for_load))
         .await
         .map_err(|e| CommandError {
             message: format!("host load task failed: {e}"),
